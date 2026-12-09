@@ -21,6 +21,9 @@ on:
       days:
         description: "Antal dage der simuleres (365 = hele 2025, 7 = hurtig test)"
         default: "365"
+      rms_min:
+        description: "RMS udvalgte: kun elementer med mindst denne spidsbelastning (%) uden batteri medtages i den anden RMS-værdi"
+        default: "50"
       screen:
         description: "Find bedste node: weeks = fire repræsentative uger (hurtig), year = hele perioden på alle noder (langsom)"
         type: choice
@@ -63,7 +66,7 @@ jobs:
       - name: Simulér ${{ inputs.days }} dage · ${{ matrix.green }} % grøn, ${{ matrix.power }} MW, ${{ matrix.hours }} timer
         run: >
           python batch_run.py --greens "${{ matrix.green }}" --powers "${{ matrix.power }}" --hours "${{ matrix.hours }}"
-          --pcts "${{ inputs.pcts }}" --days "${{ inputs.days }}" --screen "${{ inputs.screen }}"
+          --pcts "${{ inputs.pcts }}" --days "${{ inputs.days }}" --screen "${{ inputs.screen }}" --rms-min "${{ inputs.rms_min }}"
           --out "del_${{ matrix.green }}_${{ matrix.power }}_${{ matrix.hours }}.csv"
       - uses: actions/upload-artifact@v4
         if: always()
@@ -72,6 +75,7 @@ jobs:
           path: |
             del_*.csv
             serie_*.csv
+            elementer_*.csv
 
   grunddata:
     needs: plan
@@ -105,7 +109,7 @@ jobs:
           python-version: "3.12"
       - run: pip install xlsxwriter
       - name: Saml til CSV og Excel
-        run: python batch_run.py --merge dele/del_*.csv --out dataopsamling_2025.csv --excel dataopsamling_2025.xlsx --grunddata-in dele/grunddata.csv --series-in dele/serie_*.csv
+        run: python batch_run.py --merge dele/del_*.csv --out dataopsamling_2025.csv --excel dataopsamling_2025.xlsx --grunddata-in dele/grunddata.csv --series-in dele/serie_*.csv --elements-in dele/elementer_*.csv
       - uses: actions/upload-artifact@v4
         with:
           name: dataopsamling

@@ -89,7 +89,7 @@ def init_worker(path, spec, ghi, wind, price):
 
 def run_cell(cell):
     from gridbess.batch import batch_cell
-    prm = {"settings": SETTINGS, "mw": cell["mw"], "hours": cell["hrs"], "pct": cell["pct"], "der_factor": cell["factor"],
+    prm = {"settings": dict(SETTINGS, rms_min_pct=cell.get("rms_min", 50.0)), "mw": cell["mw"], "hours": cell["hrs"], "pct": cell["pct"], "der_factor": cell["factor"],
            "objective": "quadratic_peak", "keep_schedule": True, "screen": {"mode": cell["screen"], "weeks": 4, "days_each": 7, "levels": 5, "verify": 2}}
     for attempt in range(2):
         try:
@@ -102,7 +102,16 @@ def run_cell(cell):
 
 FIELDS = ["Groen_andel_pct", "DER_faktor", "Strategi", "Netprioritet_pct", "BESS_MW", "BESS_timer", "BESS_MWh", "Optimal_node", "Netvenlighed_pct", "Indtjening_DKK",
           "Indtjening_tabt_ift_max_indtjening_DKK", "Netvenlighed_tabt_ift_max_netvenlighed_procentpoint", "Max_belastning_foer_pct", "Max_belastning_efter_pct",
+          "RMS_alle_foer_pct", "RMS_alle_efter_pct", "RMS_alle_fald_procentpoint",
+          "RMS_graense_pct", "Antal_elementer_over_graense", "RMS_udvalgte_foer_pct", "RMS_udvalgte_efter_pct", "RMS_udvalgte_fald_procentpoint",
           "Aekvivalente_cyklusser", "Dage_simuleret", "Netprioritet_brugt_pct", "Reserveloesning"]
+
+
+def rms_columns(r):
+    """RMS of the peak loadings (effective peak loading, %) for all elements, and for the elements that were loaded above the limit without a battery."""
+    g = lambda k: r.get(k) if r.get(k) is not None else float("nan")
+    return [g("rms_before_pct"), g("rms_after_pct"), g("rms_before_pct") - g("rms_after_pct"),
+            g("rms_min_pct"), g("n_elements_sel"), g("rms_sel_before_pct"), g("rms_sel_after_pct"), g("rms_sel_before_pct") - g("rms_sel_after_pct")]
 
 
 def to_rows(results):
@@ -115,7 +124,8 @@ def to_rows(results):
         g = groups[(r["green"], r["mw"], r["hrs"])]
         mr, mn = max(x["indtjening"] for x in g), max(x["netvenlighed_pct"] for x in g)
         rows.append([r["green"], r["factor"], strategy(r["pct"]), r["pct"], r["mw"], r["hrs"], r["mw"] * r["hrs"], r["bus_name"], r["netvenlighed_pct"], r["indtjening"],
-                     mr - r["indtjening"], mn - r["netvenlighed_pct"], r["max_loading_before_pct"], r["max_loading_after_pct"], r["cycles"], r["hours"] / 24, r.get("pct_used") if r.get("pct_used") is not None else r["pct"], "Ja" if r.get("fallback") else "Nej"])
+                     mr - r["indtjening"], mn - r["netvenlighed_pct"], r["max_loading_before_pct"], r["max_loading_after_pct"],
+                     *rms_columns(r), r["cycles"], r["hours"] / 24, r.get("pct_used") if r.get("pct_used") is not None else r["pct"], "Ja" if r.get("fallback") else "Nej"])
     return rows
 
 
@@ -142,7 +152,7 @@ def read_csv(path):
     return out
 
 
-def merge(files, out, excel=None, grunddata=None, serier=()):
+def merge(files, out, excel=None, grunddata=None, serier=(), elementer=()):
     files = [f for f in files if not f.endswith("_decimalpunktum.csv")]
     cells = []
     for p in files:
@@ -151,13 +161,15 @@ def merge(files, out, excel=None, grunddata=None, serier=()):
             cells.append({"green": num("Groen_andel_pct"), "factor": num("DER_faktor"), "pct": num("Netprioritet_pct"), "mw": num("BESS_MW"), "hrs": num("BESS_timer"),
                           "bus_name": d["Optimal_node"], "netvenlighed_pct": num("Netvenlighed_pct"), "indtjening": num("Indtjening_DKK"),
                           "max_loading_before_pct": num("Max_belastning_foer_pct"), "max_loading_after_pct": num("Max_belastning_efter_pct"),
+                          "rms_before_pct": num("RMS_alle_foer_pct"), "rms_after_pct": num("RMS_alle_efter_pct"), "rms_min_pct": num("RMS_graense_pct"),
+                          "n_elements_sel": num("Antal_elementer_over_graense"), "rms_sel_before_pct": num("RMS_udvalgte_foer_pct"), "rms_sel_after_pct": num("RMS_udvalgte_efter_pct"),
                           "cycles": num("Aekvivalente_cyklusser"), "hours": num("Dage_simuleret") * 24,
                           "pct_used": num("Netprioritet_brugt_pct") if d.get("Netprioritet_brugt_pct") else None, "fallback": d.get("Reserveloesning") == "Ja"})
     rows = to_rows(cells)
     write_csv(out, rows, True); write_csv(re.sub(r"\.csv$", "", out) + "_decimalpunktum.csv", rows, False)
     print(f"Merged {len(rows)} rows into {out}")
     if excel:
-        write_excel(excel, rows, grunddata, [p for p in serier])
+        write_excel(excel, rows, grunddata, [p for p in serier], [p for p in elementer])
         print("Wrote", excel)
 
 
@@ -176,6 +188,25 @@ def write_series(path, results, days):
         times = hour_labels(days)
         for i in range(days * 24):
             fh.write(",".join([times[i]] + [f"{r['schedule_mw'][i]:.4f}" for r in ok]) + "\n")
+
+
+ELEMENT_FIELDS = ["Groen_andel_pct", "Strategi", "Netprioritet_pct", "BESS_MW", "BESS_timer", "Optimal_node", "Element", "Type", "Maerkeeffekt_MVA", "Vaegt",
+                  "Spids_foer_pct", "Spids_efter_pct", "Aendring_procentpoint", "Spids_foer_MVA", "Spids_efter_MVA", "Indgaar_i_RMS_udvalgte"]
+
+
+def write_elements(path, results):
+    """Peak loading of every line and transformer in 2025, without and with the battery: one row per simulation and element."""
+    ok = sorted([r for r in results if not r.get("error") and r.get("elements")], key=lambda r: (r["green"], -r["pct"], r["mw"], r["hrs"]))
+    if not ok:
+        return
+    with open(path, "w", encoding="utf-8", newline="") as fh:
+        fh.write(",".join(ELEMENT_FIELDS) + "\n")
+        for r in ok:
+            for e in r["elements"]:
+                b, a, mva = e["peak_before_pct"], e["peak_after_pct"], e["rating_mva"]
+                fh.write(",".join(str(v) for v in [f"{r['green']:g}", strategy(r["pct"]), f"{r['pct']:g}", f"{r['mw']:g}", f"{r['hrs']:g}", r["bus_name"], e["name"], e["type"],
+                                                   f"{mva:.4f}", f"{e['weight']:g}", f"{b:.4f}", f"{a:.4f}", f"{a - b:.4f}", f"{b * mva / 100:.4f}", f"{a * mva / 100:.4f}",
+                                                   "Ja" if b >= r.get("rms_min_pct", 50.0) else "Nej"]) + "\n")
 
 
 def write_grunddata(path, greens, days, synthetic):
@@ -215,7 +246,7 @@ def read_plain_csv(path):
     return head, data
 
 
-def write_excel(path, rows, grunddata, serier):
+def write_excel(path, rows, grunddata, serier, elementer=()):
     import xlsxwriter
     wb = xlsxwriter.Workbook(path)
     hf = wb.add_format({"bold": True, "text_wrap": True, "valign": "top", "bg_color": "#E8EEF0", "border": 1})
@@ -230,6 +261,24 @@ def write_excel(path, rows, grunddata, serier):
             else:
                 ws.write(r, c, v)
     ws.set_row(0, 48); ws.set_column(0, len(FIELDS) - 1, 16); ws.freeze_panes(1, 0); ws.autofilter(0, 0, len(rows), len(FIELDS) - 1)
+    # ---- peak loading of every element, before and after
+    if elementer:
+        we2 = wb.add_worksheet("Elementbelastning")
+        for c, name in enumerate(ELEMENT_FIELDS):
+            we2.write(0, c, name, hf)
+        text_cols = {1, 5, 6, 7, 15}
+        rr = 1; recs = []
+        for p in elementer:
+            h2, d2 = read_plain_csv(p); recs += d2
+        recs.sort(key=lambda x: (float(x[0]), -float(x[2]), float(x[3]), float(x[4])))
+        for rec in recs:
+            for c, v in enumerate(rec):
+                if c in text_cols:
+                    we2.write_string(rr, c, v)
+                else:
+                    we2.write_number(rr, c, float(v), n4 if c >= 10 else n2)
+            rr += 1
+        we2.set_row(0, 48); we2.set_column(0, len(ELEMENT_FIELDS) - 1, 16); we2.freeze_panes(1, 0); we2.autofilter(0, 0, max(rr - 1, 1), len(ELEMENT_FIELDS) - 1)
     # ---- hourly series
     wt = wb.add_worksheet("Timeserier")
     head, data = read_plain_csv(grunddata)
@@ -262,7 +311,16 @@ def write_excel(path, rows, grunddata, serier):
         "  Netvenlighed_pct: fald i den vægtede sum af kvadrerede spidsbelastninger (linjer vægt 1, transformere vægt 2). Højere er mere netvenlig.",
         "  Indtjening_DKK: sum over året af elpris x batteriets effekt (afladning positiv, opladning negativ), uden slidomkostning.",
         "  Optimal_node: noden med mest netvenlighed for den strategi og størrelse.",
+        "  Max_belastning_foer/efter: den højeste belastning (% af strømgrænsen) som ét enkelt element (linje eller transformer) når i nogen time i 2025, uden og med batteri.",
+        "  RMS (effektiv spidsbelastning): kvadratroden af den vægtede middelværdi af elementernes spidsbelastninger, sqrt(sum(vægt x spids^2) / sum(vægt)), i %.",
+        "    Det er den samme størrelse, som optimeringen minimerer, men målt i almindelige procent. Hvis alle spidser falder 20 %, falder RMS også 20 %. Høje spidser vægter mest.",
+        "    RMS_alle_...: over alle linjer og transformere. RMS_udvalgte_...: kun over de elementer, der uden batteri har en spidsbelastning på mindst RMS_graense_pct",
+        "    (samme elementer før og efter), så lavt belastede linjer ikke udvander tallet. Antal_elementer_over_graense er antallet af dem.",
+        "    RMS_..._fald_procentpoint = før minus efter. Netvenlighed_pct er kvadreret og viser et større tal end RMS-faldet i relative termer (1 - (1 - x)^2).",
         "  Indtjening_tabt og Netvenlighed_tabt: forskel til den bedste strategi i samme gruppe (samme grønne andel og størrelse).",
+        "",
+        "Fanen Elementbelastning: en række pr. simulering og element (linje/transformer) med spidsbelastningen i 2025 uden og med batteri (% og MVA),",
+        "  ændringen i procentpoint og om elementet indgår i RMS_udvalgte. Det er de rå tal bag RMS og Max_belastning.",
         "",
         "Fanen Timeserier: hver time i 2025 (dansk lokal tid).",
         "  Globalstraaling og Vindhastighed: vejrdata fra Open-Meteo (Aarhus). Elpris: DK1 spotpris i DKK/MWh.",
@@ -288,12 +346,13 @@ def main():
     ap.add_argument("--series", default=None, help="file for the hourly battery schedules (default: serie_<out>)")
     ap.add_argument("--grunddata", default=None, help="write weather, price, loads and PV/wind to this file and stop")
     ap.add_argument("--excel", default=None, help="with --merge: also write an Excel workbook")
-    ap.add_argument("--grunddata-in", default=None); ap.add_argument("--series-in", nargs="+", default=[])
+    ap.add_argument("--grunddata-in", default=None); ap.add_argument("--series-in", nargs="+", default=[]); ap.add_argument("--elements-in", nargs="+", default=[])
+    ap.add_argument("--rms-min", type=float, default=50.0, help="RMS of only the elements that are loaded at least this many %% without battery")
     a = ap.parse_args()
     if a.grunddata:
         write_grunddata(a.grunddata, parse_list(a.greens), a.days, a.synthetic_weather); print("Wrote", a.grunddata); return
     if a.merge:
-        return merge(a.merge, a.out, a.excel, a.grunddata_in, a.series_in)
+        return merge(a.merge, a.out, a.excel, a.grunddata_in, a.series_in, a.elements_in)
     path = load_engine()
     from gridbess.api import batch_green_share
     from gridbess.templates import cigre_mv
@@ -302,7 +361,7 @@ def main():
     ghi_j, wind_j, price_j = json.dumps(ghi), json.dumps(wind), json.dumps(price)
     share = json.loads(batch_green_share(spec, ghi_j, wind_j, json.dumps(SETTINGS)))["share_at_1"]
     greens, pcts, mws, hrs = (parse_list(x) for x in (a.greens, a.pcts, a.powers, a.hours))
-    cells = [{"green": g, "factor": g / 100 / share, "pct": p, "mw": m, "hrs": h, "screen": a.screen}
+    cells = [{"green": g, "factor": g / 100 / share, "pct": p, "mw": m, "hrs": h, "screen": a.screen, "rms_min": a.rms_min}
              for g in greens for p in pcts for m in mws for h in hrs]
     workers = a.workers or os.cpu_count() or 2
     print(f"Running {a.days} days of 2025 (screening: {a.screen}).", flush=True)
@@ -320,6 +379,7 @@ def main():
             rows = to_rows(results); write_csv(a.out, rows, True)        # partial results are always on disk
     rows = to_rows(results); write_csv(a.out, rows, True); write_csv(re.sub(r"\.csv$", "", a.out) + "_decimalpunktum.csv", rows, False)
     write_series(a.series or os.path.join(os.path.dirname(a.out) or ".", "serie_" + os.path.basename(a.out)), results, a.days)
+    write_elements(os.path.join(os.path.dirname(a.out) or ".", "elementer_" + os.path.basename(a.out)), results)
     bad = [r for r in results if r.get("error")]
     print(f"Done in {(time.time() - t0) / 60:.1f} min. {len(rows)} rows written to {a.out}" + (f", {len(bad)} failed" if bad else ""))
     if bad:

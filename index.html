@@ -482,7 +482,7 @@ table.t input.cell[type="number"] { width: 92px; text-align: right; }
       <div class="card span12 batonly" id="card-sens">
         <div class="row"><h3>Battery size sensitivity</h3><span class="spacer"></span>
           <label class="switch"><input type="checkbox" id="sn-on" role="switch"><span class="track" aria-hidden="true"></span><span>Run with the study</span></label></div>
-        <p class="sub" style="margin:6px 0 10px;font-size:13px">Runs the chosen placement for every combination of the battery powers and durations below and shows how much the weighted squared peaks fall. The energy of each battery is power × duration. It uses the piecewise AC model, so the sizes are compared fairly, and the grid response is measured once and shared between sizes.</p>
+        <p class="sub" style="margin:6px 0 10px;font-size:13px">Runs the chosen placement for every combination of the battery powers and durations below and shows how much the effective peak loading (RMS, in percentage points) and the weighted squared peaks fall. The energy of each battery is power × duration. It uses the piecewise AC model, so the sizes are compared fairly, and the grid response is measured once and shared between sizes.</p>
         <div class="grid2" id="sn-fields">
           <label class="f"><span>Battery powers <span class="u">MW · commas between values · dot for decimals</span></span><input id="sn-powers" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" placeholder="1, 2, 4"></label>
           <label class="f"><span>Battery durations <span class="u">hours · commas between values</span></span><input id="sn-hours" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" placeholder="1, 2, 4"></label>
@@ -612,7 +612,7 @@ subject to    peakₗ ≥ loadingₗ(t, battery power at t)     for every elemen
 <script src="https://cdn.jsdelivr.net/npm/uplot@1.6.31/dist/uPlot.iife.min.js"></script>
 <script>
 "use strict";
-const BUILD_ID = "2f8ca7aade";   // changes on every build, so browsers never reuse an old worker or engine
+const BUILD_ID = "547db0c412";   // changes on every build, so browsers never reuse an old worker or engine
 /* Grid-Friendly Battery Planner -- browser front end.
    The Python engine (gridbess) runs in a Web Worker via Pyodide; see worker.js. */
 
@@ -2128,12 +2128,12 @@ function batchCsv(decimalComma) {
   const groups = new Map();
   for (const r of rows) { const k = `${r.green}|${r.mw}|${r.hrs}`; (groups.get(k) || groups.set(k, []).get(k)).push(r); }
   const head = ["Groen_andel_pct", "DER_faktor", "Strategi", "Netprioritet_pct", "BESS_MW", "BESS_timer", "BESS_MWh", "Optimal_node", "Netvenlighed_pct", "Indtjening_DKK",
-    "Indtjening_tabt_ift_max_indtjening_DKK", "Netvenlighed_tabt_ift_max_netvenlighed_procentpoint", "Max_belastning_foer_pct", "Max_belastning_efter_pct", "Aekvivalente_cyklusser", "Dage_simuleret", "Netprioritet_brugt_pct", "Reserveloesning"];
+    "Indtjening_tabt_ift_max_indtjening_DKK", "Netvenlighed_tabt_ift_max_netvenlighed_procentpoint", "Max_belastning_foer_pct", "Max_belastning_efter_pct", "RMS_alle_foer_pct", "RMS_alle_efter_pct", "RMS_alle_fald_procentpoint", "RMS_graense_pct", "Antal_elementer_over_graense", "RMS_udvalgte_foer_pct", "RMS_udvalgte_efter_pct", "RMS_udvalgte_fald_procentpoint", "Aekvivalente_cyklusser", "Dage_simuleret", "Netprioritet_brugt_pct", "Reserveloesning"];
   const lines = [head.join(sep)];
   for (const r of rows) {
     const g = groups.get(`${r.green}|${r.mw}|${r.hrs}`), maxRev = Math.max(...g.map((x) => x.indtjening)), maxNet = Math.max(...g.map((x) => x.netvenlighed_pct));
     lines.push([num(r.green, 2), num(r.factor, 3), batchStrategy(r.pct), num(r.pct, 1), num(r.mw, 2), num(r.hrs, 2), num(r.mw * r.hrs, 2), r.bus_name, num(r.netvenlighed_pct, 3), num(r.indtjening, 0),
-      num(maxRev - r.indtjening, 0), num(maxNet - r.netvenlighed_pct, 3), num(r.max_loading_before_pct, 2), num(r.max_loading_after_pct, 2), num(r.cycles, 1), num(r.hours / 24, 0), num(r.pct_used ?? r.pct, 2), r.fallback ? "Ja" : "Nej"].join(sep));
+      num(maxRev - r.indtjening, 0), num(maxNet - r.netvenlighed_pct, 3), num(r.max_loading_before_pct, 2), num(r.max_loading_after_pct, 2), num(r.rms_before_pct, 3), num(r.rms_after_pct, 3), num(r.rms_before_pct - r.rms_after_pct, 3), num(r.rms_min_pct, 1), num(r.n_elements_sel, 0), num(r.rms_sel_before_pct, 3), num(r.rms_sel_after_pct, 3), num(r.rms_sel_before_pct - r.rms_sel_after_pct, 3), num(r.cycles, 1), num(r.hours / 24, 0), num(r.pct_used ?? r.pct, 2), r.fallback ? "Ja" : "Nej"].join(sep));
   }
   return "﻿" + lines.join("\r\n") + "\r\n";
 }
@@ -2413,7 +2413,7 @@ function renderResults() {
 // ---- battery size sensitivity: reduction of the weighted squared peaks for every battery power and energy
 // What the battery sizes are compared on: the reduction in per cent, or the capacity freed on the most loaded element in MVA
 const SENS_METRICS = {
-  pct: { label: "Reduction %", name: "reduction", desc: "Reduction of the weighted squared peaks, %", val: (c) => c.reduction_pct, fmt: (v) => fmt(v, 0) + "%", fmt1: (v) => fmt(v, 1) + " %", axis: (q) => fmt(q, 0) + " %", top: 5 },
+  pct: { label: "RMS drop (pp)", name: "RMS reduction", desc: "Reduction of the effective peak loading (RMS), percentage points", val: (c) => (c.rms_before_pct != null ? c.rms_before_pct - c.rms_after_pct : null), fmt: (v) => fmt(v, 1), fmt1: (v) => fmt(v, 1) + " pp", axis: (q) => fmt(q, 0) + " pp", top: 3 },
   mva: { label: "Freed MVA", name: "freed capacity", desc: "Capacity freed on the most loaded element, MVA", val: (c) => c.freed_mva, fmt: (v) => fmt(v, 2), fmt1: (v) => fmt(v, 2) + " MVA", axis: (q) => fmt(q, 1) + " MVA", top: 0.5 },
   mw: { label: "MVA per MW", name: "relief per battery MW", desc: "Freed capacity per battery MW, MVA per MW", val: (c) => (c.freed_mva == null ? null : c.freed_mva / c.mw), fmt: (v) => fmt(v, 2), fmt1: (v) => fmt(v, 2) + " MVA per MW", axis: (q) => fmt(q, 2), top: 0.2 },
   mwh: { label: "MVA per MWh", name: "relief per battery MWh", desc: "Freed capacity per battery MWh, MVA per MWh", val: (c) => (c.freed_mva == null ? null : c.freed_mva / c.mwh), fmt: (v) => fmt(v, 3), fmt1: (v) => fmt(v, 3) + " MVA per MWh", axis: (q) => fmt(q, 3), top: 0.1 },
@@ -2421,7 +2421,7 @@ const SENS_METRICS = {
 function renderSens() {
   const R = S.results, sn = R.sens, card = h("div", { class: "card" });
   const mode = S.sensView || "heat";
-  const head = h("div", { class: "row" }, h("h3", {}, "Battery size sensitivity"), h("span", { class: "muted", style: { fontSize: "12.5px" } }, `Reduction of the weighted squared peaks at ${busName(R.selected)}`), h("span", { class: "spacer" }));
+  const head = h("div", { class: "row" }, h("h3", {}, "Battery size sensitivity"), h("span", { class: "muted", style: { fontSize: "12.5px" } }, `Reduction of the effective peak loading (RMS) at ${busName(R.selected)}`), h("span", { class: "spacer" }));
   const seg = h("div", { class: "seg" }), bH = h("button", { "aria-pressed": String(mode === "heat") }, "Heat map"), bC = h("button", { "aria-pressed": String(mode === "curves") }, "Curves");
   seg.append(bH, bC);
   const segM = h("div", { class: "seg", role: "group", "aria-label": "What the sizes are compared on" });
@@ -2451,7 +2451,7 @@ function renderSens() {
   const stale = sn.bus !== R.selected;
   if (stale) card.append(h("div", { class: "note warn", style: { marginTop: "8px" } }, `This analysis is for ${busName(sn.bus)}, not the chosen node.`), runBtn(`Run for ${busName(R.selected)}`));
   const pick = (mw, hrs) => cells.find((c) => c.mw === mw && c.hours === hrs);
-  const tipTxt = (c) => c.error ? `${fmt(c.mw, 1)} MW × ${fmt(c.hours, 1)} h: ${c.error}` : `${fmt(c.mw, 1)} MW × ${fmt(c.hours, 1)} h = ${fmt(c.mwh, 1)} MWh\nWeighted squared peaks: ${fmtSigned(-c.reduction_pct, 1)} %\nAverage element peak: ${fmt(c.mean_peak_before_pct, 2)} → ${fmt(c.mean_peak_after_pct, 2)} %\nHighest loading: ${fmt(c.max_loading_before_pct, 1)} → ${fmt(c.max_loading_after_pct, 1)} %\nHours overloaded: ${c.hours_overloaded_before} → ${c.hours_overloaded_after}\nFull cycles: ${fmt(c.cycles, 1)}${c.freed_mva != null ? `\nFreed capacity on the most loaded element (${c.bottleneck}): ${fmt(c.freed_mva, 2)} MVA\nPer battery MW: ${fmt(c.freed_mva / c.mw, 2)} MVA · per battery MWh: ${fmt(c.freed_mva / c.mwh, 3)} MVA` : ""}`;
+  const tipTxt = (c) => c.error ? `${fmt(c.mw, 1)} MW × ${fmt(c.hours, 1)} h: ${c.error}` : `${fmt(c.mw, 1)} MW × ${fmt(c.hours, 1)} h = ${fmt(c.mwh, 1)} MWh\nEffective peak (RMS): ${fmt(c.rms_before_pct, 1)} → ${fmt(c.rms_after_pct, 1)} % (${fmtSigned(c.rms_after_pct - c.rms_before_pct, 1)} pp)\nWeighted squared peaks: ${fmtSigned(-c.reduction_pct, 1)} %\nAverage element peak: ${fmt(c.mean_peak_before_pct, 2)} → ${fmt(c.mean_peak_after_pct, 2)} %\nHighest loading: ${fmt(c.max_loading_before_pct, 1)} → ${fmt(c.max_loading_after_pct, 1)} %\nHours overloaded: ${c.hours_overloaded_before} → ${c.hours_overloaded_after}\nFull cycles: ${fmt(c.cycles, 1)}${c.freed_mva != null ? `\nFreed capacity on the most loaded element (${c.bottleneck}): ${fmt(c.freed_mva, 2)} MVA\nPer battery MW: ${fmt(c.freed_mva / c.mw, 2)} MVA · per battery MWh: ${fmt(c.freed_mva / c.mwh, 3)} MVA` : ""}`;
   const body = h("div", { style: { marginTop: "8px" } }); card.append(body);
   const draw = () => {
     destroySensCharts(); body.innerHTML = ""; calc();
@@ -2603,17 +2603,17 @@ function renderCompare(root, c) {
 }
 
 function objMetric(r, obj) { return obj === "minmax" ? r.mean_of_max_after_pct : r.weighted_overload_after; }
-const gainOf = (r, obj) => obj === "minmax" ? r.mean_of_max_before_pct - r.mean_of_max_after_pct : 100 * (1 - r.weighted_overload_after / r.weighted_overload_before);
+const gainOf = (r, obj) => obj === "minmax" ? r.mean_of_max_before_pct - r.mean_of_max_after_pct : (r.rms_before_pct != null && r.rms_after_pct != null ? r.rms_before_pct - r.rms_after_pct : 100 * (1 - r.weighted_overload_after / r.weighted_overload_before));
 function renderRanking(rowH = 24) {
   const R = S.results, obj = R.meta.study.objective;
   const ok = R.ranking.filter((r) => !r.error); const bad = R.ranking.filter((r) => r.error);
   const sorted = ok.slice().sort((a, b) => objMetric(a, obj) - objMetric(b, obj));
   const card = h("div", { class: "card" });
-  card.append(h("div", { class: "chart-title" }, h("h3", {}, obj === "minmax" ? "Reduction of the average element peak, by placement" : "Reduction of the weighted squared peaks, by placement"),
+  card.append(h("div", { class: "chart-title" }, h("h3", {}, obj === "minmax" ? "Reduction of the average element peak, by placement" : "Reduction of the effective peak loading (RMS), by placement"),
     h("span", { class: "muted" }, "Validated with AC load flow. Click a placement to see its schedule.")));
   // bars
   const vals = sorted.map((r) => gainOf(r, obj));
-  const unit = obj === "minmax" ? " pp" : " %";
+  const unit = " pp";
   const W = 640, padL = 120, padR = 70, H = sorted.length * rowH + 30;
   const mx = Math.max(1e-9, ...vals.map(Math.abs));
   const svg = svgEl({ viewBox: `0 0 ${W} ${H}`, width: W, height: H, style: "max-width:100%;height:auto", role: "img", "aria-label": "Improvement by battery placement" });
@@ -2632,13 +2632,15 @@ function renderRanking(rowH = 24) {
   card.append(h("div", { style: { overflowX: "auto", marginTop: "8px" } }, svg));
   // table
   const tbl = h("table", { class: "t rank" });
-  tbl.append(h("thead", {}, h("tr", {}, ...["Rank", "Placement", "Average peak", "Highest loading", "Weighted squared peaks", "Hours overloaded", "TSO exchange σ", "Cycles", "Freed MVA", "MVA per MW", "MVA per MWh", ...(R.meta.price ? [`Revenue (${R.meta.price.currency})`] : [])].map((t) => h("th", {}, t)))));
+  tbl.append(h("thead", {}, h("tr", {}, ...["Rank", "Placement", "Average peak", "Highest loading", "Effective peak (RMS)", `RMS, elements ≥ ${fmt((sorted[0] && sorted[0].rms_min_pct) ?? 50, 0)} % loaded`, "Weighted squared peaks (optimised)", "Hours overloaded", "TSO exchange σ", "Cycles", "Freed MVA", "MVA per MW", "MVA per MWh", ...(R.meta.price ? [`Revenue (${R.meta.price.currency})`] : [])].map((t) => h("th", {}, t)))));
   const tb = h("tbody");
   sorted.forEach((r, i) => {
     const tr = h("tr", { onclick: () => openPlacement(r.bus) });
     tr.append(h("td", { class: "n" }, String(i + 1)), h("td", { class: i === 0 ? "best" : null }, r.bus_name),
       h("td", { class: "n" }, `${fmt(r.mean_of_max_before_pct, 2)} → ${fmt(r.mean_of_max_after_pct, 2)} %`),
       h("td", { class: "n" }, `${fmt(r.max_loading_before_pct, 1)} → ${fmt(r.max_loading_after_pct, 1)} %`),
+      h("td", { class: "n" }, `${fmt(r.rms_before_pct, 1)} → ${fmt(r.rms_after_pct, 1)} % (${fmtSigned(r.rms_after_pct - r.rms_before_pct, 1)} pp)`),
+      h("td", { class: "n" }, r.n_elements_sel ? `${fmt(r.rms_sel_before_pct, 1)} → ${fmt(r.rms_sel_after_pct, 1)} % (${fmtSigned(r.rms_sel_after_pct - r.rms_sel_before_pct, 1)} pp, n=${r.n_elements_sel})` : "–"),
       h("td", { class: "n" }, `${fmtSigned(100 * (r.weighted_overload_after / r.weighted_overload_before - 1), 1)} %`),
       h("td", { class: "n" }, `${r.hours_overloaded_before} → ${r.hours_overloaded_after}`),
       h("td", { class: "n" }, `${fmt(r.tso_std_before_mw, 2)} → ${fmt(r.tso_std_after_mw, 2)} MW`),
@@ -2657,7 +2659,7 @@ function renderRanking(rowH = 24) {
 }
 // Node picker at the top of the results: every placement as a chip, the chosen one filled, the best one starred.
 function renderSelector() {
-  const R = S.results, obj = R.meta.study.objective, unit = obj === "minmax" ? " pp" : " %";
+  const R = S.results, obj = R.meta.study.objective, unit = " pp";
   const card = h("div", { class: "card nodecard" });
   const names = new Map((R.base.buses || []).map((b) => [b.id, b.name]));
   const byBus = new Map((R.ranking || []).filter((r) => !r.error).map((r) => [r.bus, r]));
@@ -2666,12 +2668,12 @@ function renderSelector() {
     h("span", { class: "muted", style: { fontSize: "12.5px" } }, R.kind === "all" ? "The placement with the biggest reduction is chosen first. Click another node to look at it instead." : "Click another node to run it in full detail.")));
   card.append(h("div", { class: "nodesel" }, h("span", { class: "eyebrow" }, "Selected"), h("b", {}, busName(sel)),
     R.best != null && R.best === sel ? h("span", { class: "tag best" }, "★ Best placement") : null,
-    selRow ? h("span", { class: "muted" }, `${fmt(gainOf(selRow, obj), obj === "minmax" ? 2 : 1)}${unit} ${obj === "minmax" ? "lower average peak" : "lower weighted squared peaks"}`) : null));
+    selRow ? h("span", { class: "muted" }, `${fmt(gainOf(selRow, obj), obj === "minmax" ? 2 : 1)}${unit} ${obj === "minmax" ? "lower average peak" : "lower effective peak loading (RMS)"}`) : null));
   const chips = h("div", { class: "nodechips", role: "group", "aria-label": "Battery placement" });
   for (const b of candidates()) {
     const r = byBus.get(b.id), on = b.id === sel, best = R.best === b.id;
     const c = h("button", { class: "nodechip" + (on ? " on" : "") + (best ? " best" : ""), type: "button", "aria-pressed": String(on), title: r ? `${b.name}: ${fmt(gainOf(r, obj), 1)}${unit}` : b.name, disabled: R.busy ? true : null },
-      h("span", { class: "nm" }, (on ? "✓ " : best ? "★ " : "") + (b.name || `Bus ${b.id}`)), r ? h("span", { class: "gv" }, `${fmt(gainOf(r, obj), obj === "minmax" ? 1 : 0)}${unit}`) : null);
+      h("span", { class: "nm" }, (on ? "✓ " : best ? "★ " : "") + (b.name || `Bus ${b.id}`)), r ? h("span", { class: "gv" }, `${fmt(gainOf(r, obj), 1)}${unit}`) : null);
     c.onclick = () => openPlacement(b.id); chips.append(c);
   }
   card.append(chips);
@@ -2715,18 +2717,20 @@ function renderDetail(root, r) {
   const R = S.results, st = R.meta.study, base = R.base;
   const els = base.elements;
   const w = r.weighted_overload_before ? 100 * (r.weighted_overload_after / r.weighted_overload_before - 1) : 0;
-  const k = h("div", { class: "kpis" },
+  const k = h("div", { class: "kpis" }, ...[
     kpi("Average element peak", r.mean_of_max_before_pct, r.mean_of_max_after_pct, " %", 2),
     kpi("Highest loading anywhere", r.max_loading_before_pct, r.max_loading_after_pct, " %", 1),
-    kpi("Weighted squared peaks", r.weighted_overload_before, r.weighted_overload_after, "", 0, true, `${fmtSigned(w, 1)} %`),
+    kpi("Effective peak loading (RMS)", r.rms_before_pct, r.rms_after_pct, " %", 1),
+    r.n_elements_sel ? kpi(`RMS, the ${r.n_elements_sel} elements loaded ≥ ${fmt(r.rms_min_pct, 0)} %`, r.rms_sel_before_pct, r.rms_sel_after_pct, " %", 1) : null,
     h("div", { class: "kpi" }, h("div", { class: "eyebrow" }, "Battery use"), h("div", { class: "big" }, h("span", {}, fmt(r.equivalent_cycles, 1)), h("span", { class: "from" }, "full cycles")),
-      h("div", { class: "d" }, `${fmt(r.energy_discharged_mwh, 1)} MWh discharged · SOC ${fmt(r.soc_min_mwh, 1)}–${fmt(r.soc_max_mwh, 1)} MWh`)));
+      h("div", { class: "d" }, `${fmt(r.energy_discharged_mwh, 1)} MWh discharged · SOC ${fmt(r.soc_min_mwh, 1)}–${fmt(r.soc_max_mwh, 1)} MWh`))].filter(Boolean));
   root.append(k);
   const chips = h("div", { class: "row" });
   const chip = (txt, status) => { const c = h("span", { class: "chip" }); if (status) { const i = h("i"); i.style.background = cssVar("--" + status); c.append(i); } c.append(txt); return c; };
   chips.append(chip(`Voltage ${fmt(r.vm_min_after, 3)}–${fmt(r.vm_max_after, 3)} pu (before ${fmt(r.vm_min_before, 3)}–${fmt(r.vm_max_before, 3)})`, r.vm_min_after < 0.9 || r.vm_max_after > 1.1 ? "crit" : null));
   chips.append(chip(`Hours with an overload: ${r.hours_overloaded_before} → ${r.hours_overloaded_after}`, r.hours_overloaded_after ? "crit" : "good"));
   chips.append(chip(`TSO exchange σ ${fmt(r.tso_std_before_mw, 2)} → ${fmt(r.tso_std_after_mw, 2)} MW`));
+  chips.append(chip(`Weighted squared peaks (what is optimised): ${fmtSigned(w, 1)} %`));
   if (r.simultaneous_mwh > 0.05) chips.append(chip(`The plan charged and discharged at the same time (${fmt(r.simultaneous_mwh, 1)} MWh).`, "warn"));
   if (r.soc_min_mwh < -1e-3 || r.soc_max_mwh > st.mwh + 1e-3) chips.append(chip("The schedule leaves the battery’s energy limits when run physically.", "crit"));
   chips.append(chip(`Solved in ${fmt((r.timing.model_s || 0) + (r.timing.optimise_s || 0) + (r.timing.validate_s || 0), 1)} s`));
@@ -2839,6 +2843,9 @@ function peaksCard(r, els) {
   const card = h("div", { class: "card" });
   card.append(...[h("div", { class: "chart-title" }, h("h3", {}, "Peak loading per element"), single ? h("span", { class: "muted" }, "Highest loading of each line and transformer in the period") : null),
     single ? null : h("div", { class: "leg", style: { marginTop: "6px" } }, (() => { const a = h("span", {}), b = h("span", {}); const i1 = h("i", { class: "dotk" }), i2 = h("i", { class: "dotk" }); i1.style.background = cssVar("--before"); i2.style.background = cssVar("--after"); a.append(i1, "Without battery"); b.append(i2, revOn ? "Grid-friendly plan" : "With battery"); const out = [a, b]; if (revOn) { const c3 = h("span", {}), i3 = h("i", { class: "dotk" }); i3.style.background = cssVar("--battery"); c3.append(i3, "Revenue plan"); out.push(c3); } return out; })())].filter(Boolean));
+  if (!single && r.rms_before_pct != null) card.append(h("div", { class: "muted", style: { fontSize: "12.5px", margin: "6px 0 2px" } },
+    `Effective peak loading (RMS, all elements): ${fmt(r.rms_before_pct, 1)} → ${fmt(r.rms_after_pct, 1)} % (${fmtSigned(r.rms_after_pct - r.rms_before_pct, 1)} pp).` +
+    (r.n_elements_sel ? ` Only the ${r.n_elements_sel} elements loaded ≥ ${fmt(r.rms_min_pct, 0)} % without battery: ${fmt(r.rms_sel_before_pct, 1)} → ${fmt(r.rms_sel_after_pct, 1)} % (${fmtSigned(r.rms_sel_after_pct - r.rms_sel_before_pct, 1)} pp).` : "")));
   if (single) r = { ...r, peaks_after: r.peaks_before, path: r.path || [] };
   // Revenue plan for the same battery position: already validated with an AC load flow in compare_bus, so this costs no extra load flows.
   const rev = revOn ? cmp0.revenue_plan.peaks_after : null;
