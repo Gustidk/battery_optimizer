@@ -33,7 +33,7 @@ def parse_list(text):
 
 
 def strategy(pct):
-    return "Max netvenlighed" if pct >= 100 else "Max indtjening" if pct <= 0 else f"Mix {pct:g} %"
+    return f"{pct:g} %"
 
 
 def get_weather(days, synthetic):
@@ -100,11 +100,13 @@ def run_cell(cell):
     return {**cell, "error": err}
 
 
-FIELDS = ["Groen_andel_pct", "DER_faktor", "Strategi", "Netprioritet_pct", "BESS_MW", "BESS_timer", "BESS_MWh", "Optimal_node", "Netvenlighed_pct", "Indtjening_DKK",
+FIELDS = ["Groen_andel_pct", "DER_faktor", "Grid_priority_setting", "Grid_priority_setting_pct", "BESS_MW", "BESS_timer", "BESS_MWh", "Optimal_node", "Netvenlighed_pct", "Indtjening_DKK",
           "Indtjening_tabt_ift_max_indtjening_DKK", "Netvenlighed_tabt_ift_max_netvenlighed_procentpoint", "Max_belastning_foer_pct", "Max_belastning_efter_pct",
           "RMS_alle_foer_pct", "RMS_alle_efter_pct", "RMS_alle_fald_procentpoint",
           "RMS_graense_pct", "Antal_elementer_over_graense", "RMS_udvalgte_foer_pct", "RMS_udvalgte_efter_pct", "RMS_udvalgte_fald_procentpoint",
-          "Aekvivalente_cyklusser", "Dage_simuleret", "Netprioritet_brugt_pct", "Reserveloesning"]
+          "Gennemsnit_spids_alle_foer_pct", "Gennemsnit_spids_alle_efter_pct", "Gennemsnit_reduktion_alle_procentpoint",
+          "Gennemsnit_spids_udvalgte_foer_pct", "Gennemsnit_spids_udvalgte_efter_pct", "Gennemsnit_reduktion_udvalgte_procentpoint",
+          "Aekvivalente_cyklusser", "Dage_simuleret", "Grid_priority_setting_used_pct", "Reserveloesning"]
 
 
 def rms_columns(r):
@@ -112,6 +114,13 @@ def rms_columns(r):
     g = lambda k: r.get(k) if r.get(k) is not None else float("nan")
     return [g("rms_before_pct"), g("rms_after_pct"), g("rms_before_pct") - g("rms_after_pct"),
             g("rms_min_pct"), g("n_elements_sel"), g("rms_sel_before_pct"), g("rms_sel_after_pct"), g("rms_sel_before_pct") - g("rms_sel_after_pct")]
+
+
+def avg_columns(r):
+    """Average peak loading (simple mean of the elements' peaks, % of rating): all elements, and only the elements that were loaded above the limit without a battery."""
+    g = lambda k: r.get(k) if r.get(k) is not None else float("nan")
+    return [g("avg_before_pct"), g("avg_after_pct"), g("avg_before_pct") - g("avg_after_pct"),
+            g("avg_sel_before_pct"), g("avg_sel_after_pct"), g("avg_sel_before_pct") - g("avg_sel_after_pct")]
 
 
 def to_rows(results):
@@ -125,7 +134,7 @@ def to_rows(results):
         mr, mn = max(x["indtjening"] for x in g), max(x["netvenlighed_pct"] for x in g)
         rows.append([r["green"], r["factor"], strategy(r["pct"]), r["pct"], r["mw"], r["hrs"], r["mw"] * r["hrs"], r["bus_name"], r["netvenlighed_pct"], r["indtjening"],
                      mr - r["indtjening"], mn - r["netvenlighed_pct"], r["max_loading_before_pct"], r["max_loading_after_pct"],
-                     *rms_columns(r), r["cycles"], r["hours"] / 24, r.get("pct_used") if r.get("pct_used") is not None else r["pct"], "Ja" if r.get("fallback") else "Nej"])
+                     *rms_columns(r), *avg_columns(r), r["cycles"], r["hours"] / 24, r.get("pct_used") if r.get("pct_used") is not None else r["pct"], "Ja" if r.get("fallback") else "Nej"])
     return rows
 
 
@@ -158,13 +167,15 @@ def merge(files, out, excel=None, grunddata=None, serier=(), elementer=()):
     for p in files:
         for d in read_csv(p):
             num = lambda k: float(d[k].replace(",", "."))
-            cells.append({"green": num("Groen_andel_pct"), "factor": num("DER_faktor"), "pct": num("Netprioritet_pct"), "mw": num("BESS_MW"), "hrs": num("BESS_timer"),
+            cells.append({"green": num("Groen_andel_pct"), "factor": num("DER_faktor"), "pct": num("Grid_priority_setting_pct" if "Grid_priority_setting_pct" in d else "Netprioritet_pct"), "mw": num("BESS_MW"), "hrs": num("BESS_timer"),
                           "bus_name": d["Optimal_node"], "netvenlighed_pct": num("Netvenlighed_pct"), "indtjening": num("Indtjening_DKK"),
                           "max_loading_before_pct": num("Max_belastning_foer_pct"), "max_loading_after_pct": num("Max_belastning_efter_pct"),
                           "rms_before_pct": num("RMS_alle_foer_pct"), "rms_after_pct": num("RMS_alle_efter_pct"), "rms_min_pct": num("RMS_graense_pct"),
                           "n_elements_sel": num("Antal_elementer_over_graense"), "rms_sel_before_pct": num("RMS_udvalgte_foer_pct"), "rms_sel_after_pct": num("RMS_udvalgte_efter_pct"),
+                          **{k: num(c) for k, c in (("avg_before_pct", "Gennemsnit_spids_alle_foer_pct"), ("avg_after_pct", "Gennemsnit_spids_alle_efter_pct"),
+                                                   ("avg_sel_before_pct", "Gennemsnit_spids_udvalgte_foer_pct"), ("avg_sel_after_pct", "Gennemsnit_spids_udvalgte_efter_pct")) if d.get(c)},
                           "cycles": num("Aekvivalente_cyklusser"), "hours": num("Dage_simuleret") * 24,
-                          "pct_used": num("Netprioritet_brugt_pct") if d.get("Netprioritet_brugt_pct") else None, "fallback": d.get("Reserveloesning") == "Ja"})
+                          "pct_used": (num("Grid_priority_setting_used_pct") if d.get("Grid_priority_setting_used_pct") else num("Netprioritet_brugt_pct") if d.get("Netprioritet_brugt_pct") else None), "fallback": d.get("Reserveloesning") == "Ja"})
     rows = to_rows(cells)
     write_csv(out, rows, True); write_csv(re.sub(r"\.csv$", "", out) + "_decimalpunktum.csv", rows, False)
     print(f"Merged {len(rows)} rows into {out}")
@@ -190,7 +201,7 @@ def write_series(path, results, days):
             fh.write(",".join([times[i]] + [f"{r['schedule_mw'][i]:.4f}" for r in ok]) + "\n")
 
 
-ELEMENT_FIELDS = ["Groen_andel_pct", "Strategi", "Netprioritet_pct", "BESS_MW", "BESS_timer", "Optimal_node", "Element", "Type", "Maerkeeffekt_MVA", "Vaegt",
+ELEMENT_FIELDS = ["Groen_andel_pct", "Grid_priority_setting", "Grid_priority_setting_pct", "BESS_MW", "BESS_timer", "Optimal_node", "Element", "Type", "Maerkeeffekt_MVA", "Vaegt",
                   "Spids_foer_pct", "Spids_efter_pct", "Aendring_procentpoint", "Spids_foer_MVA", "Spids_efter_MVA", "Indgaar_i_RMS_udvalgte"]
 
 
@@ -288,7 +299,7 @@ def write_excel(path, rows, grunddata, serier, elementer=()):
         for k, key in enumerate(sh[1:], 1):
             green, pct, mw, hrs, node = key.split("|")
             pct_f = float(pct)
-            strat = "Max netvenlighed" if pct_f >= 100 else "Max indtjening" if pct_f <= 0 else f"Mix {pct_f:g} %"
+            strat = f"{pct_f:g} %"
             series.append(((float(green), -pct_f, float(mw), float(hrs)), f"Batteri_MW | {green} % groen | {strat} | {mw} MW x {hrs} h | {node}", [row[k] for row in sd]))
     series.sort(key=lambda t: t[0])
     labels = [h for h in head] + [s[1] for s in series]
@@ -307,17 +318,21 @@ def write_excel(path, rows, grunddata, serier, elementer=()):
     lines = [
         "Dataopsamling: strategisk udbygning af BESS i distributionsnettet (CIGRE MV, TB 575).",
         "",
-        "Fanen Resultater: en række pr. simulering (grøn andel x strategi x batteristørrelse) for hele 2025.",
+        "Fanen Resultater: en række pr. simulering (Local DER share x Grid priority setting x batteristørrelse) for hele 2025.",
         "  Netvenlighed_pct: fald i den vægtede sum af kvadrerede spidsbelastninger (linjer vægt 1, transformere vægt 2). Højere er mere netvenlig.",
         "  Indtjening_DKK: sum over året af elpris x batteriets effekt (afladning positiv, opladning negativ), uden slidomkostning.",
-        "  Optimal_node: noden med mest netvenlighed for den strategi og størrelse.",
+        "  Grid_priority_setting_pct: Grid priority setting i %. 100 = behold hele den bedste netvenlighed; 90 = accepter 10 % mindre netvenlighed for højere indtjening; 0 = ren indtjening. Det er en vægt i optimeringen og ikke en andel af det opnåede relief i pp.",
+        "  Optimal_node: noden med mest netvenlighed for den Grid priority setting og størrelse.",
         "  Max_belastning_foer/efter: den højeste belastning (% af strømgrænsen) som ét enkelt element (linje eller transformer) når i nogen time i 2025, uden og med batteri.",
         "  RMS (effektiv spidsbelastning): kvadratroden af den vægtede middelværdi af elementernes spidsbelastninger, sqrt(sum(vægt x spids^2) / sum(vægt)), i %.",
         "    Det er den samme størrelse, som optimeringen minimerer, men målt i almindelige procent. Hvis alle spidser falder 20 %, falder RMS også 20 %. Høje spidser vægter mest.",
         "    RMS_alle_...: over alle linjer og transformere. RMS_udvalgte_...: kun over de elementer, der uden batteri har en spidsbelastning på mindst RMS_graense_pct",
         "    (samme elementer før og efter), så lavt belastede linjer ikke udvander tallet. Antal_elementer_over_graense er antallet af dem.",
         "    RMS_..._fald_procentpoint = før minus efter. Netvenlighed_pct er kvadreret og viser et større tal end RMS-faldet i relative termer (1 - (1 - x)^2).",
-        "  Indtjening_tabt og Netvenlighed_tabt: forskel til den bedste strategi i samme gruppe (samme grønne andel og størrelse).",
+        "  Gennemsnit_reduktion (Average peak loading reduction, pp): det simple gennemsnit af elementernes spidsbelastning (% af mærkeeffekt) uden batteri minus med batteri.",
+        "    Alle elementer tæller lige meget. Gennemsnit_..._alle_...: over alle linjer og transformere. Gennemsnit_..._udvalgte_...: kun over de elementer, der uden batteri",
+        "    har en spidsbelastning på mindst RMS_graense_pct (de samme elementer før og efter). Det er hovedtallet for netaflastning i rapporten og i appen.",
+        "  Indtjening_tabt og Netvenlighed_tabt: forskel til den bedste Grid priority setting i samme gruppe (samme grønne andel og størrelse).",
         "",
         "Fanen Elementbelastning: en række pr. simulering og element (linje/transformer) med spidsbelastningen i 2025 uden og med batteri (% og MVA),",
         "  ændringen i procentpoint og om elementet indgår i RMS_udvalgte. Det er de rå tal bag RMS og Max_belastning.",
@@ -327,6 +342,7 @@ def write_excel(path, rows, grunddata, serier, elementer=()):
         "  Forbrug_...: effekten af hver last i MW. PV_samlet og Vind_samlet: produktion i MW for hver grøn andel (DER-faktoren er indregnet).",
         "  Batteri_MW: batteriets lademønster. Positiv = aflader (leverer til nettet), negativ = oplader. Én kolonne pr. simulering.",
         "",
+        "Groen_andel_pct = Local DER share (%): lokal produktion fra DER (sol og vind) i DSO-nettet.",
         "Grøn andel = årlig produktion fra sol og vind divideret med årligt energiforbrug i nettet. DER-faktoren er sat, så andelen rammes præcist.",
     ]
     for i, t in enumerate(lines):
